@@ -69,29 +69,87 @@ export function thermalLogo(src = '/brand/logo-384.png') {
 const PAYMENT_STATUS = { paid: 'PAGADO', failed: 'RECHAZADO', pending: 'PENDIENTE', pending_verification: 'EN REVISIÓN', refunded: 'DEVUELTO' };
 const METHOD_LABEL = { efectivo: 'Efectivo al retirar', mercado_pago: 'Mercado Pago', transferencia: 'Transferencia' };
 
-export function ticketHtml(order, { width = 58, logo = '' } = {}) {
-  const paper = PAPERS[width] || PAPERS[58];
-  const side = (paper.paper - paper.printable) / 2;
-  const created = order.created_at ? new Date(order.created_at) : new Date();
-  const date = created.toLocaleDateString('es-AR', { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'America/Argentina/Buenos_Aires' });
-  const time = created.toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit', timeZone: 'America/Argentina/Buenos_Aires' });
-  const items = order.web_order_items || [];
-  const units = items.reduce((sum, item) => sum + (Number(item.quantity) || 0), 0);
+// Ticket data shared by every kind of ticket. Each source (online order, sale at the counter) builds one of these,
+// and renderTicketHtml turns it into the printable page.
+//   { title, number, numberLabel, origin, createdAt, info: [[label, value]], items: [{ name, qty, unit, line }],
+//     total, payment: [[label, value]], badge: { text, solid }, note, legal }
+export function orderTicket(order) {
   const cash = order.payment_method === 'efectivo';
   const paid = order.payment_status === 'paid';
-  const payment = METHOD_LABEL[order.payment_method] || 'Mercado Pago';
   const payState = paid ? 'PAGADO' : cash && order.payment_status === 'pending' ? 'A COBRAR' : (PAYMENT_STATUS[order.payment_status] || 'PENDIENTE');
-  const dates = (Array.isArray(order.pickup_dates) ? order.pickup_dates : []).filter(Boolean).sort().map(formatPickupDate).join(' / ');
+  const pickupDates = (Array.isArray(order.pickup_dates) ? order.pickup_dates : []).filter(Boolean);
+  const dates = [...pickupDates].sort().map(formatPickupDate).join(' / ');
+  const info = [['Cliente', order.customer_name || '-']];
+  if (order.customer_phone) info.push(['Tel.', order.customer_phone]);
+  info.push(['Retiro', pickupLabel(order.pickup_point) || '-']);
+  if (dates) info.push([pickupDates.length === 1 ? 'Fecha de entrega' : 'Fechas', dates]);
+  return {
+    title: `Ticket ${order.order_number}`,
+    origin: 'Tienda online',
+    numberLabel: 'PEDIDO',
+    number: order.order_number,
+    createdAt: order.created_at,
+    info,
+    items: (order.web_order_items || []).map(item => {
+      const qty = Number(item.quantity) || 0;
+      const unit = Number(item.unit_price) || 0;
+      return { name: item.product_name, qty, unit, line: item.line_total != null ? Number(item.line_total) : unit * qty };
+    }),
+    total: order.total_amount,
+    payment: [['Pago', METHOD_LABEL[order.payment_method] || 'Mercado Pago']],
+    badge: { text: payState, solid: paid },
+    note: order.customer_note || '',
+    legal: 'Comprobante de pedido. No válido como factura.',
+  };
+}
 
-  const rows = items.map(item => {
-    const qty = Number(item.quantity) || 0;
-    const unit = Number(item.unit_price) || 0;
-    const line = item.line_total != null ? Number(item.line_total) : unit * qty;
-    return `<div class="item"><div class="item__name">${esc(item.product_name)}</div>
-      <div class="row row--money"><span>${qty} x ${esc(money(unit))}</span><span>${esc(money(line))}</span></div></div>`;
-  }).join('');
+// A sale registered in Modo venta (a shop_purchases row as the API returns it: { id, at, total, items }).
+// Only what the sale actually recorded is printed: no customer, pickup or payment lines when there is no data.
+export function saleTicket(purchase, { place = '' } = {}) {
+  const items = (Array.isArray(purchase.items) ? purchase.items : []).map(item => {
+    const qty = Number(item.qty) || 0;
+    const unit = Number(item.price) || 0;
+    const size = String(item.quantity || '').trim();
+    const name = String(item.name || 'Producto');
+    return { name: size && !name.toLowerCase().includes(size.toLowerCase()) ? `${name} ${size}` : name, qty, unit, line: unit * qty };
+  });
+  const number = purchase.id ? String(purchase.id).replace(/-/g, '').slice(0, 8).toUpperCase() : '';
+  const payment = [];
+  if (purchase.payment_method) payment.push(['Pago', purchase.payment_method]);
+  if (purchase.paid_with != null) payment.push(['Abonó', money(purchase.paid_with)]);
+  if (purchase.change != null) payment.push(['Vuelto', money(purchase.change)]);
+  return {
+    title: `Venta ${number}`.trim(),
+    origin: place ? `Venta en local · ${place}` : 'Venta en local',
+    numberLabel: 'VENTA',
+    number,
+    createdAt: purchase.at || purchase.occurred_at,
+    info: [],
+    items,
+    total: purchase.total != null ? purchase.total : items.reduce((sum, item) => sum + item.line, 0),
+    payment,
+    badge: null,
+    note: '',
+    legal: 'Comprobante de venta. No válido como factura.',
+  };
+}
 
-  return `<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><title>Ticket ${esc(order.order_number)}</title>
+export function renderTicketHtml(ticket, { width = 58, logo = '' } = {}) {
+  const paper = PAPERS[width] || PAPERS[58];
+  const side = (paper.paper - paper.printable) / 2;
+  const created = ticket.createdAt ? new Date(ticket.createdAt) : new Date();
+  const date = created.toLocaleDateString('es-AR', { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'America/Argentina/Buenos_Aires' });
+  const time = created.toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit', timeZone: 'America/Argentina/Buenos_Aires' });
+  const items = ticket.items || [];
+  const units = items.reduce((sum, item) => sum + (Number(item.qty) || 0), 0);
+  const infoRows = (ticket.info || []).map(([label, value]) => `<div class="row"><span class="label">${esc(label)}</span><span>${esc(value)}</span></div>`).join('\n  ');
+  const payRows = (ticket.payment || []).map(([label, value]) => `<div class="row"><span class="label">${esc(label)}</span><span>${esc(value)}</span></div>`).join('\n  ');
+  const badge = ticket.badge ? `<div class="center"><span class="badge ${ticket.badge.solid ? 'badge--solid' : ''}">${esc(ticket.badge.text)}</span></div>` : '';
+
+  const rows = items.map(item => `<div class="item"><div class="item__name">${esc(item.name)}</div>
+      <div class="row row--money"><span>${Number(item.qty) || 0} x ${esc(money(item.unit))}</span><span>${esc(money(item.line))}</span></div></div>`).join('');
+
+  return `<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><title>${esc(ticket.title)}</title>
 <style id="page-size">@page { size: ${paper.paper}mm 200mm; margin: 0; }</style>
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -121,29 +179,31 @@ export function ticketHtml(order, { width = 58, logo = '' } = {}) {
   <div class="center">
     ${logo ? `<img class="logo" src="${logo}" alt="">` : ''}
     <div class="shop">CR PERFUMERÍA &amp; LIMPIEZA</div>
-    <div class="muted">Tienda online</div>
+    <div class="muted">${esc(ticket.origin)}</div>
   </div>
   <hr class="solid">
-  <div class="center"><div class="label">PEDIDO</div><div class="big">${esc(order.order_number)}</div></div>
+  ${ticket.number ? `<div class="center"><div class="label">${esc(ticket.numberLabel)}</div><div class="big">${esc(ticket.number)}</div></div>` : ''}
   <div class="row"><span class="label">Fecha</span><span>${esc(date)} ${esc(time)}</span></div>
   <hr>
-  <div class="row"><span class="label">Cliente</span><span>${esc(order.customer_name || '-')}</span></div>
-  ${order.customer_phone ? `<div class="row"><span class="label">Tel.</span><span>${esc(order.customer_phone)}</span></div>` : ''}
-  <div class="row"><span class="label">Retiro</span><span>${esc(pickupLabel(order.pickup_point) || '-')}</span></div>
-  ${dates ? `<div class="row"><span class="label">${(Array.isArray(order.pickup_dates) ? order.pickup_dates : []).filter(Boolean).length === 1 ? "Fecha de entrega" : "Fechas"}</span><span>${esc(dates)}</span></div>` : ''}
-  <hr>
+  ${infoRows ? `${infoRows}
+  <hr>` : ''}
   ${rows || '<div class="center muted">Sin productos</div>'}
   <hr class="solid">
   <div class="row"><span class="label">Artículos</span><span>${units}</span></div>
-  <div class="row row--money total"><span>TOTAL</span><span>${esc(money(order.total_amount))}</span></div>
-  <hr>
-  <div class="row"><span class="label">Pago</span><span>${esc(payment)}</span></div>
-  <div class="center"><span class="badge ${paid ? 'badge--solid' : ''}">${esc(payState)}</span></div>
-  ${order.customer_note ? `<hr><div class="note"><span class="label">Nota:</span> ${esc(order.customer_note)}</div>` : ''}
+  <div class="row row--money total"><span>TOTAL</span><span>${esc(money(ticket.total))}</span></div>
+  ${payRows || badge ? `<hr>
+  ${payRows}
+  ${badge}` : ''}
+  ${ticket.note ? `<hr><div class="note"><span class="label">Nota:</span> ${esc(ticket.note)}</div>` : ''}
   <hr>
   <div class="center">¡Gracias por tu compra!</div>
-  <div class="center legal">Comprobante de pedido. No válido como factura.</div>
+  <div class="center legal">${esc(ticket.legal)}</div>
 </body></html>`;
+}
+
+// Online order ticket, kept under its original name for existing callers.
+export function ticketHtml(order, options) {
+  return renderTicketHtml(orderTicket(order), options);
 }
 
 // Size the printed page to the ticket's real length so the PDF / printer cut lands right after the text.
@@ -157,7 +217,8 @@ function fitPage(frame, width) {
   return heightPx;
 }
 
-export default function PrintTicket({ order }) {
+export default function PrintTicket({ order, ticket }) {
+  const data = ticket || orderTicket(order);
   const [prefs, setPrefs] = useState(readTicketPrefs);
   const [logo, setLogo] = useState('');
   const [height, setHeight] = useState(400);
@@ -170,7 +231,7 @@ export default function PrintTicket({ order }) {
     return () => { alive = false; };
   }, [prefs.logo]);
 
-  const html = ticketHtml(order, { width: prefs.width, logo: prefs.logo ? logo : '' });
+  const html = renderTicketHtml(data, { width: prefs.width, logo: prefs.logo ? logo : '' });
   const onLoad = () => {
     const doc = frame.current?.contentDocument;
     const measure = () => setHeight(fitPage(frame.current, prefs.width) || 400);
@@ -195,7 +256,7 @@ export default function PrintTicket({ order }) {
         <button className="mg-btn primary" type="button" onClick={print}><Printer size={16} /> Imprimir</button>
       </div>
       <div className="mg-print-ticket-paper">
-        <iframe ref={frame} title={`Ticket ${order.order_number}`} srcDoc={html} onLoad={onLoad} scrolling="no"
+        <iframe ref={frame} title={data.title} srcDoc={html} onLoad={onLoad} scrolling="no"
           style={{ width: `${PAPERS[prefs.width].paper}mm`, height: `${height}px` }} />
       </div>
       <p className="mg-print-ticket-help">Vista a tamaño real. Con la Xprinter: elegila como impresora, papel {prefs.width} mm y márgenes “Ninguno”.</p>

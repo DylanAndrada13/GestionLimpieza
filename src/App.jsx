@@ -22,6 +22,7 @@ import {
   PackagePlus,
   Pencil,
   Plus,
+  Printer,
   Search,
   ShieldCheck,
   ShoppingCart,
@@ -44,6 +45,7 @@ import {
   totalUnits,
 } from './catalog';
 import ThemePicker from './ThemePicker';
+import PrintTicket, { saleTicket } from './PrintTicket.jsx';
 import './style.css';
 
 const DATE_FORMAT = new Intl.DateTimeFormat('es-AR', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
@@ -729,7 +731,26 @@ function CartScreen({ cart, unregistered = [], total, onBack, onScan, onScanCode
   );
 }
 
-function PurchasesScreen({ purchases, onBack, onScan }) {
+function SaleTicketDialog({ purchase, theme, onClose }) {
+  useEffect(() => {
+    const onKey = event => { if (event.key === 'Escape') onClose(); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+  return (
+    <div className={`mg-screen sale-ticket-screen ${theme === 'light' ? 'is-light' : ''}`} role="dialog" aria-modal="true" aria-label="Ticket de la venta" onClick={event => { if (event.target === event.currentTarget) onClose(); }}>
+      <div className="sale-ticket-panel">
+        <div className="sale-ticket-head">
+          <strong>Ticket de la venta</strong>
+          <button type="button" className="sale-ticket-close" onClick={onClose} aria-label="Cerrar"><X size={18} /></button>
+        </div>
+        <PrintTicket ticket={saleTicket(purchase)} />
+      </div>
+    </div>
+  );
+}
+
+function PurchasesScreen({ purchases, onBack, onScan, lastSale, onDismissLastSale, onTicket }) {
   const [openId, setOpenId] = useState('');
   const today = purchases.filter(purchase => sameDay(purchase.at));
   const todayTotal = today.reduce((sum, purchase) => sum + (Number(purchase.total) || 0), 0);
@@ -741,6 +762,14 @@ function PurchasesScreen({ purchases, onBack, onScan }) {
         onBack={onBack}
         action={today.length > 0 ? <span className="today-pill">Hoy · {money(todayTotal)}</span> : null}
       />
+      {lastSale && (
+        <section className="sale-done" aria-live="polite">
+          <span className="sale-done-icon"><CheckCircle2 size={20} /></span>
+          <span className="sale-done-copy"><strong>Venta registrada</strong><small>Total {money(lastSale.total)} · {dateLabel(lastSale.at)}</small></span>
+          <button type="button" className="sale-done-print" onClick={() => onTicket(lastSale)}><Printer size={16} /> Imprimir ticket</button>
+          <button type="button" className="sale-done-close" onClick={onDismissLastSale} aria-label="Ocultar aviso"><X size={16} /></button>
+        </section>
+      )}
       <button type="button" className="scan-again-cta" onClick={onScan}>
         <ShoppingCart size={18} /> Iniciar nueva compra
       </button>
@@ -769,6 +798,7 @@ function PurchasesScreen({ purchases, onBack, onScan }) {
                       </div>
                     ))}
                     <div className="purchase-line total"><span>Total</span><strong>{money(purchase.total)}</strong></div>
+                    <button type="button" className="purchase-ticket-btn" onClick={() => onTicket(purchase)}><Printer size={15} /> Ver ticket</button>
                   </div>
                 )}
               </article>
@@ -1306,6 +1336,8 @@ export default function App({ theme = 'dark', onThemeChange = () => {}, onExit =
   const [catalog, setCatalog] = useState([]);
   const [cart, setCart] = useState([]);
   const [purchases, setPurchases] = useState([]);
+  const [lastSale, setLastSale] = useState(null);
+  const [ticketSale, setTicketSale] = useState(null);
   const [purchasesLoaded, setPurchasesLoaded] = useState(false);
   const [purchaseNoticeCount, setPurchaseNoticeCount] = useState(0);
   const [purchaseFinalizing, setPurchaseFinalizing] = useState(false);
@@ -1822,6 +1854,7 @@ export default function App({ theme = 'dark', onThemeChange = () => {}, onExit =
       });
       setPurchases(prev => [purchase, ...prev.filter(item => item.id !== purchase.id)].slice(0, 120));
       setPurchaseNoticeCount(count => count + 1);
+      setLastSale(purchase);
       const stockChanges = new Map();
       (Array.isArray(purchase.items) ? purchase.items : items).forEach(item => equivalentBarcodes(item.barcode).forEach(code => {
         stockChanges.set(code, (stockChanges.get(code) || 0) + (Number(item.qty) || 0));
@@ -1852,6 +1885,8 @@ export default function App({ theme = 'dark', onThemeChange = () => {}, onExit =
       setPurchaseFinalizing(false);
     }
   }, [requestShop, showToast, updateUnregistered]);
+
+  const closeTicket = useCallback(() => setTicketSale(null), []);
 
   const cancelSale = useCallback(async () => {
     const units = cartUnits(cartRef.current);
@@ -2287,7 +2322,7 @@ export default function App({ theme = 'dark', onThemeChange = () => {}, onExit =
               finalizing={purchaseFinalizing}
             />
           )}
-          {screen === 'purchases' && <PurchasesScreen purchases={purchases} onBack={goBack} onScan={startNewPurchase} />}
+          {screen === 'purchases' && <PurchasesScreen purchases={purchases} onBack={goBack} onScan={startNewPurchase} lastSale={lastSale} onDismissLastSale={() => setLastSale(null)} onTicket={setTicketSale} />}
           {screen === 'products' && (
             <ProductsScreen
               catalog={catalog}
@@ -2358,6 +2393,7 @@ export default function App({ theme = 'dark', onThemeChange = () => {}, onExit =
         loggingOut={loggingOut}
       />
       {showInstallHelp && <InstallDialog onClose={() => setShowInstallHelp(false)} />}
+      {ticketSale && <SaleTicketDialog purchase={ticketSale} theme={theme} onClose={closeTicket} />}
       <Toast
         toast={toast}
         onAction={() => {

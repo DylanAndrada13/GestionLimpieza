@@ -1976,3 +1976,18 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 .sale-finish { border: 0; background: linear-gradient(180deg, #e0b84e, #b98a2e); color: #120e06; }
 .sale-sheet-actions button:disabled { opacity: .45; cursor: default; }
 .sale-sheet-actions .spin { animation: spin 1s linear infinite; }
+
+
+/* Sale confirmation and printable ticket (Modo venta) */
+.sale-done { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; padding: 11px 12px; border: 1px solid var(--line); border-radius: 14px; background: var(--green-soft); color: var(--ink); }
+.sale-done-icon { flex: none; display: grid; place-items: center; color: var(--green); }
+.sale-done-copy { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.2; }
+.sale-done-copy strong { font-size: 13px; font-weight: 650; }
+.sale-done-copy small { color: var(--muted); font-size: 11px; text-transform: capitalize; }
+.sale-done-print { flex: none; display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 12px; border: 0; border-radius: 10px; background: linear-gradient(135deg, #d2aa4f, #a87924); color: #171107; font-size: 12.5px; font-weight: 650; cursor: pointer; }
+.sale-done-close { flex: none; display: grid; place-items: center; width: 30px; height: 30px; border: 0; border-radius: 8px; background: transparent; color: var(--muted); cursor: pointer; }
+.purchase-ticket-btn { margin-top: 10px; width: 100%; display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 36px; border: 1px solid var(--line); border-radius: 10px; background: transparent; color: var(--ink); font-size: 12px; font-weight: 600; cursor: pointer; }
+.sale-ticket-screen { z-index: 400; background: rgba(0, 0, 0, .6); align-items: start; overflow-y: auto; }
+.sale-ticket-panel { width: min(520px, 100%); margin: 0 auto; padding: 16px; border: 1px solid var(--line-soft); border-radius: var(--radius); background: var(--panel); box-shadow: var(--shadow); }
+.sale-ticket-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 12px; font-size: 16px; }
+.sale-ticket-close { display: grid; place-items: center; width: 34px; height: 34px; border: 1px solid var(--line); border-radius: 8px; background: transparent; color: var(--text); cursor: pointer; }
