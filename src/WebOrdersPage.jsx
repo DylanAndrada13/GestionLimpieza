@@ -309,7 +309,7 @@ function OrderTicket({ order, contactAvailable, pickupInfo, working, onAction, o
   );
 }
 
-export default function WebOrdersPage({ data, loading, error, onRefresh, onAction, working, notificationsEnabled, onEnableNotifications, selectedId, onSelect, lastLoaded }) {
+export default function WebOrdersPage({ data, loading, error, onRefresh, onAction, working, notificationsEnabled, onEnableNotifications, selectedId, onSelect, lastLoaded, hasMoreClosed, loadingClosed, onLoadMoreClosed }) {
   const [filter, setFilter] = useState('attention');
   const [term, setTerm] = useState('');
   const [now, setNow] = useState(Date.now());
@@ -330,7 +330,7 @@ export default function WebOrdersPage({ data, loading, error, onRefresh, onActio
       <div className="mg-page-head">
         <div>
           <h1>Pedidos online</h1>
-          <p>Pedidos de la tienda web. Se revisan solos cada 30 segundos{lastLoaded ? `; última revisión ${timeAgo(lastLoaded, now)}` : ''}.</p>
+          <p>Pedidos de la tienda web. Se revisan solos cada minuto{lastLoaded ? `; última revisión ${timeAgo(lastLoaded, now)}` : ''}.</p>
         </div>
         <div className="mg-page-actions">
           {notificationsEnabled === false && <button type="button" className="mg-btn ghost" onClick={onEnableNotifications}><BellRing size={16} /> Activar avisos</button>}
@@ -361,6 +361,7 @@ export default function WebOrdersPage({ data, loading, error, onRefresh, onActio
           {loading && !data && <div className="mg-empty"><Loader2 size={22} className="mg-spin" /><p>Cargando pedidos…</p></div>}
           {data && visible.length === 0 && <div className="mg-empty"><ShoppingBag size={24} /><p>{term ? 'Ningún pedido coincide con la búsqueda.' : filter === 'attention' ? 'No hay pedidos en efectivo ni transferencias para confirmar. Cuando entre uno, suena un aviso.' : 'No hay pedidos en esta vista.'}</p></div>}
           {visible.map(order => <OrderRow key={order.id} order={order} selected={order.id === selectedId} onSelect={onSelect} now={now} />)}
+          {hasMoreClosed && ['done', 'all'].includes(filter) && !term && <button type="button" className="mg-btn ghost wide" onClick={onLoadMoreClosed} disabled={loadingClosed}>{loadingClosed && <Loader2 size={16} className="mg-spin" />} Cargar pedidos anteriores</button>}
         </div>
         <div className="mg-order-detail">
           {selected

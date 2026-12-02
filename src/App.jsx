@@ -46,6 +46,7 @@ import {
 } from './catalog';
 import ThemePicker from './ThemePicker';
 import PrintTicket, { saleTicket } from './PrintTicket.jsx';
+import { cachedSale, loadSale, rememberSale } from './sales-api.js';
 import './style.css';
 
 const DATE_FORMAT = new Intl.DateTimeFormat('es-AR', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
@@ -731,7 +732,26 @@ function CartScreen({ cart, unregistered = [], total, onBack, onScan, onScanCode
   );
 }
 
-function SaleTicketDialog({ purchase, theme, onClose }) {
+// Asks for a sale's items only when it is opened (the history list only has summaries).
+function useSaleItems(purchase, request) {
+  const ready = Array.isArray(purchase?.items) ? purchase : cachedSale(purchase?.id);
+  const [sale, setSale] = useState(ready);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    if (!purchase?.id) return undefined;
+    const known = Array.isArray(purchase.items) ? purchase : cachedSale(purchase.id);
+    setSale(known);
+    setError('');
+    if (known) return undefined;
+    let alive = true;
+    loadSale(request, purchase.id).then(loaded => { if (alive) setSale(loaded); }).catch(err => { if (alive) setError(err.message || 'No se pudo abrir la compra.'); });
+    return () => { alive = false; };
+  }, [purchase, request]);
+  return { sale, error };
+}
+
+function SaleTicketDialog({ purchase, theme, onClose, request }) {
+  const { sale, error } = useSaleItems(purchase, request);
   useEffect(() => {
     const onKey = event => { if (event.key === 'Escape') onClose(); };
     window.addEventListener('keydown', onKey);
@@ -744,23 +764,34 @@ function SaleTicketDialog({ purchase, theme, onClose }) {
           <strong>Ticket de la venta</strong>
           <button type="button" className="sale-ticket-close" onClick={onClose} aria-label="Cerrar"><X size={18} /></button>
         </div>
-        <PrintTicket ticket={saleTicket(purchase)} />
+        {sale ? <PrintTicket ticket={saleTicket(sale)} /> : <p className="sale-ticket-wait">{error || 'Cargando la venta…'}</p>}
       </div>
     </div>
   );
 }
 
-function PurchasesScreen({ purchases, onBack, onScan, lastSale, onDismissLastSale, onTicket }) {
+function PurchaseItems({ purchase, request }) {
+  const { sale, error } = useSaleItems(purchase, request);
+  if (!sale) return <div className="purchase-line"><span>{error || 'Cargando productos…'}</span></div>;
+  return sale.items.map((item, index) => (
+    <div className="purchase-line" key={`${item.barcode}-${index}`}>
+      <span>{item.name || 'Producto'} <small>x{item.qty}</small></span>
+      <strong>{priceLabel(item.price * item.qty)}</strong>
+    </div>
+  ));
+}
+
+function PurchasesScreen({ purchases, today, hasMore, loadingMore, onLoadMore, request, onBack, onScan, lastSale, onDismissLastSale, onTicket }) {
   const [openId, setOpenId] = useState('');
-  const today = purchases.filter(purchase => sameDay(purchase.at));
-  const todayTotal = today.reduce((sum, purchase) => sum + (Number(purchase.total) || 0), 0);
+  const todayCount = today?.count || 0;
+  const todayTotal = today?.total || 0;
   return (
     <main className="app-body">
       <PageIntro
         title="Compras"
         text="Compras registradas en tu local."
         onBack={onBack}
-        action={today.length > 0 ? <span className="today-pill">Hoy · {money(todayTotal)}</span> : null}
+        action={todayCount > 0 ? <span className="today-pill">Hoy · {money(todayTotal)}</span> : null}
       />
       {lastSale && (
         <section className="sale-done" aria-live="polite">
@@ -778,25 +809,20 @@ function PurchasesScreen({ purchases, onBack, onScan, lastSale, onDismissLastSal
       ) : (
         <div className="purchase-list">
           {purchases.map(purchase => {
-            const units = purchase.items.reduce((sum, item) => sum + (Number(item.qty) || 0), 0);
+            const units = Number(purchase.units) || 0;
             const open = openId === purchase.id;
             return (
               <article className={`purchase-card ${open ? 'is-open' : ''}`} key={purchase.id}>
                 <button type="button" className="purchase-summary" onClick={() => setOpenId(open ? '' : purchase.id)} aria-expanded={open}>
                   <span className="purchase-date">
                     <span className="purchase-calendar"><Clock size={17} /></span>
-                    <span><strong>{money(purchase.total)}</strong><small>{dateLabel(purchase.at)} · {purchase.items.length} producto{purchase.items.length === 1 ? '' : 's'} · {units} unidad{units === 1 ? '' : 'es'}</small></span>
+                    <span><strong>{money(purchase.total)}</strong><small>{dateLabel(purchase.at)} · {units} unidad{units === 1 ? '' : 'es'}</small></span>
                   </span>
                   <span className="purchase-amount"><ChevronRight size={17} /></span>
                 </button>
                 {open && (
                   <div className="purchase-detail">
-                    {purchase.items.map((item, index) => (
-                      <div className="purchase-line" key={`${item.barcode}-${index}`}>
-                        <span>{item.name || 'Producto'} <small>x{item.qty}</small></span>
-                        <strong>{priceLabel(item.price * item.qty)}</strong>
-                      </div>
-                    ))}
+                    <PurchaseItems purchase={purchase} request={request} />
                     <div className="purchase-line total"><span>Total</span><strong>{money(purchase.total)}</strong></div>
                     <button type="button" className="purchase-ticket-btn" onClick={() => onTicket(purchase)}><Printer size={15} /> Ver ticket</button>
                   </div>
@@ -804,6 +830,7 @@ function PurchasesScreen({ purchases, onBack, onScan, lastSale, onDismissLastSal
               </article>
             );
           })}
+          {hasMore && <button type="button" className="purchase-ticket-btn" onClick={onLoadMore} disabled={loadingMore}>{loadingMore ? 'Cargando…' : 'Cargar más compras'}</button>}
         </div>
       )}
     </main>
@@ -1031,10 +1058,10 @@ function SearchScreen({ catalog, onBack, onLookup, onOpenLocal, onScan }) {
   );
 }
 
-function ProfileScreen({ catalog, purchases, onBack, onProducts, onPurchases, onHistory, onInstall, onResetInventory, theme, onThemeChange }) {
+function ProfileScreen({ catalog, purchasesToday, onBack, onProducts, onPurchases, onHistory, onInstall, onResetInventory, theme, onThemeChange }) {
   const [confirming, setConfirming] = useState(false);
   const units = totalUnits(catalog);
-  const sold = purchases.reduce((sum, purchase) => sum + (Number(purchase.total) || 0), 0);
+  const sold = purchasesToday?.total || 0;
   return (
     <main className="app-body">
       <PageIntro title="Ajustes" onBack={onBack} />
@@ -1050,13 +1077,13 @@ function ProfileScreen({ catalog, purchases, onBack, onProducts, onPurchases, on
       <div className="profile-stats">
         <div><strong>{catalog.length}</strong><span>productos</span></div>
         <div><strong>{units}</strong><span>unidades</span></div>
-        <div><strong>{purchases.length}</strong><span>compras</span></div>
+        <div><strong>{purchasesToday?.count || 0}</strong><span>compras hoy</span></div>
       </div>
 
       <section className="profile-section">
         <h2>Tu local</h2>
         <button type="button" className="profile-row" onClick={onProducts}><span className="profile-row-icon"><Box size={19} /></span><span><strong>Inventario</strong><small>{catalog.length} productos · {units} unidades</small></span><ChevronRight size={17} /></button>
-        <button type="button" className="profile-row" onClick={onPurchases}><span className="profile-row-icon"><ShoppingCart size={19} /></span><span><strong>Compras</strong><small>{money(sold)} registrados</small></span><ChevronRight size={17} /></button>
+        <button type="button" className="profile-row" onClick={onPurchases}><span className="profile-row-icon"><ShoppingCart size={19} /></span><span><strong>Compras</strong><small>{money(sold)} registrados hoy</small></span><ChevronRight size={17} /></button>
         <button type="button" className="profile-row" onClick={onHistory}><span className="profile-row-icon"><History size={19} /></span><span><strong>Historial de escaneos</strong><small>Volvé a consultar un código</small></span><ChevronRight size={17} /></button>
       </section>
 
@@ -1336,6 +1363,9 @@ export default function App({ theme = 'dark', onThemeChange = () => {}, onExit =
   const [catalog, setCatalog] = useState([]);
   const [cart, setCart] = useState([]);
   const [purchases, setPurchases] = useState([]);
+  const [purchasesNext, setPurchasesNext] = useState(null);
+  const [purchasesToday, setPurchasesToday] = useState(null);
+  const [loadingMorePurchases, setLoadingMorePurchases] = useState(false);
   const [lastSale, setLastSale] = useState(null);
   const [ticketSale, setTicketSale] = useState(null);
   const [purchasesLoaded, setPurchasesLoaded] = useState(false);
@@ -1428,6 +1458,13 @@ export default function App({ theme = 'dark', onThemeChange = () => {}, onExit =
     cartMutationRef.current = pending.catch(() => {});
     return pending;
   }, [requestShop]);
+
+  const applyPurchasesPage = useCallback((data) => {
+    setPurchases(data.purchases || []);
+    setPurchasesNext(data.next || null);
+    if (data.today) setPurchasesToday(data.today);
+    setPurchasesLoaded(true);
+  }, []);
 
   const applyShopState = useCallback((data) => {
     setCatalog((data.catalog || []).map(sanitizeStoredProduct));
@@ -1852,7 +1889,10 @@ export default function App({ theme = 'dark', onThemeChange = () => {}, onExit =
         method: 'POST',
         body: JSON.stringify({ items }),
       });
-      setPurchases(prev => [purchase, ...prev.filter(item => item.id !== purchase.id)].slice(0, 120));
+      rememberSale(purchase);
+      const summary = { id: purchase.id, at: purchase.at, total: purchase.total, units: purchase.units };
+      setPurchases(prev => [summary, ...prev.filter(item => item.id !== purchase.id)]);
+      setPurchasesToday(prev => ({ count: (prev?.count || 0) + 1, total: (prev?.total || 0) + (Number(purchase.total) || 0) }));
       setPurchaseNoticeCount(count => count + 1);
       setLastSale(purchase);
       const stockChanges = new Map();
@@ -2016,11 +2056,8 @@ export default function App({ theme = 'dark', onThemeChange = () => {}, onExit =
           if (active) setCatalog((state.catalog || []).map(sanitizeStoredProduct));
         }
         if (screen === 'purchases' && changed) {
-          const { purchases: latestPurchases } = await requestShop('/api/shop/purchases');
-          if (active) {
-            setPurchases(latestPurchases || []);
-            setPurchasesLoaded(true);
-          }
+          const page = await requestShop('/api/shop/purchases');
+          if (active) applyPurchasesPage(page);
         }
       } catch { }
       finally { pending = false; }
@@ -2030,19 +2067,28 @@ export default function App({ theme = 'dark', onThemeChange = () => {}, onExit =
     const onVisible = () => { if (document.visibilityState === 'visible') void refreshSharedData(); };
     document.addEventListener('visibilitychange', onVisible);
     return () => { active = false; window.clearInterval(timer); document.removeEventListener('visibilitychange', onVisible); };
-  }, [databaseStatus, requestShop, screen]);
+  }, [applyPurchasesPage, databaseStatus, requestShop, screen]);
   useEffect(() => {
     if (databaseStatus !== 'ready' || purchasesLoaded) return undefined;
     let active = true;
     requestShop('/api/shop/purchases')
-      .then(({ purchases: rows }) => {
-        if (!active) return;
-        setPurchases(rows || []);
-        setPurchasesLoaded(true);
-      })
+      .then(page => { if (active) applyPurchasesPage(page); })
       .catch(error => { if (active) showToast(error.message || 'No se pudieron cargar las compras.', 'error'); });
     return () => { active = false; };
-  }, [databaseStatus, purchasesLoaded, requestShop, showToast]);
+  }, [applyPurchasesPage, databaseStatus, purchasesLoaded, requestShop, showToast]);
+
+  const loadMorePurchases = useCallback(async () => {
+    if (!purchasesNext) return;
+    setLoadingMorePurchases(true);
+    try {
+      const query = new URLSearchParams({ before: purchasesNext.before, beforeId: purchasesNext.beforeId });
+      const page = await requestShop(`/api/shop/purchases?${query}`);
+      setPurchases(prev => [...prev, ...(page.purchases || []).filter(item => !prev.some(old => old.id === item.id))]);
+      setPurchasesNext(page.next || null);
+    } catch (error) {
+      showToast(error.message || 'No se pudieron cargar más compras.', 'error');
+    } finally { setLoadingMorePurchases(false); }
+  }, [purchasesNext, requestShop, showToast]);
   useEffect(() => {
     if (databaseStatus !== 'ready' || historyLoaded) return undefined;
     let active = true;
@@ -2322,7 +2368,7 @@ export default function App({ theme = 'dark', onThemeChange = () => {}, onExit =
               finalizing={purchaseFinalizing}
             />
           )}
-          {screen === 'purchases' && <PurchasesScreen purchases={purchases} onBack={goBack} onScan={startNewPurchase} lastSale={lastSale} onDismissLastSale={() => setLastSale(null)} onTicket={setTicketSale} />}
+          {screen === 'purchases' && <PurchasesScreen purchases={purchases} today={purchasesToday} hasMore={Boolean(purchasesNext)} loadingMore={loadingMorePurchases} onLoadMore={loadMorePurchases} request={requestShop} onBack={goBack} onScan={startNewPurchase} lastSale={lastSale} onDismissLastSale={() => setLastSale(null)} onTicket={setTicketSale} />}
           {screen === 'products' && (
             <ProductsScreen
               catalog={catalog}
@@ -2352,7 +2398,7 @@ export default function App({ theme = 'dark', onThemeChange = () => {}, onExit =
           {screen === 'profile' && (
             <ProfileScreen
               catalog={catalog}
-              purchases={purchases}
+              purchasesToday={purchasesToday}
               onBack={goBack}
               onProducts={() => navigate('products')}
               onPurchases={() => navigate('purchases')}
@@ -2393,7 +2439,7 @@ export default function App({ theme = 'dark', onThemeChange = () => {}, onExit =
         loggingOut={loggingOut}
       />
       {showInstallHelp && <InstallDialog onClose={() => setShowInstallHelp(false)} />}
-      {ticketSale && <SaleTicketDialog purchase={ticketSale} theme={theme} onClose={closeTicket} />}
+      {ticketSale && <SaleTicketDialog purchase={ticketSale} theme={theme} onClose={closeTicket} request={requestShop} />}
       <Toast
         toast={toast}
         onAction={() => {

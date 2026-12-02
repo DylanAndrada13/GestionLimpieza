@@ -32,6 +32,7 @@ import { productBarcodes } from './catalog';
 import ThemePicker from './ThemePicker';
 import PhotosPage from './PhotosPage';
 import SalesPage from './SalesPage.jsx';
+import { cachedSale, loadSale } from './sales-api.js';
 import WebOrdersPage, { ORDER_LABEL, needsAttention, statusKey, timeAgo } from './WebOrdersPage';
 import './management.css';
 
@@ -41,8 +42,10 @@ const PAGE_SIZE = 120;
 // again only when it changed. Online orders, one light query every 30 s (60 s with the tab hidden).
 const VERSION_CHECK_MS = 60_000;
 const FULL_RELOAD_MS = 10 * 60_000;
-const ORDERS_VISIBLE_MS = 30_000;
-const ORDERS_HIDDEN_MS = 60_000;
+// Orders: full list every minute while the tab is visible; in a hidden tab only a one-row change check
+// every two minutes, and the list is downloaded only if something changed (alerts keep working).
+const ORDERS_VISIBLE_MS = 60_000;
+const ORDERS_HIDDEN_MS = 120_000;
 
 const money = value => `$${new Intl.NumberFormat('es-AR', { maximumFractionDigits: 0 }).format(Math.round(Number(value) || 0))}`;
 const dateTime = value => {
@@ -249,7 +252,22 @@ function ProductsPage({ catalog, onEdit, onAdd, onDelete, deletingBarcode, initi
   );
 }
 
-function MovementsPage({ movements, loading, stockTrackingAvailable, onRefresh }) {
+// A sale's products are asked for only when it is opened (and remembered), not with the list.
+function MoveSaleItems({ id, request }) {
+  const [sale, setSale] = useState(() => cachedSale(id));
+  const [error, setError] = useState('');
+  useEffect(() => {
+    if (sale) return undefined;
+    let alive = true;
+    loadSale(request, id).then(loaded => { if (alive) setSale(loaded); }).catch(err => { if (alive) setError(err.message || 'No se pudo abrir la venta.'); });
+    return () => { alive = false; };
+  }, [id, request, sale]);
+  if (error) return <div><span>{error}</span></div>;
+  if (!sale) return <div><span>Cargando productos…</span></div>;
+  return sale.items.map((item, index) => <div key={`${item.barcode}-${index}`}><span>{item.qty} × {item.name}</span><strong>{money(Number(item.price) * Number(item.qty))}</strong></div>);
+}
+
+function MovementsPage({ movements, loading, stockTrackingAvailable, onRefresh, hasMore, onLoadMore, request }) {
   const [openId, setOpenId] = useState('');
   return (
     <div className="mg-page">
@@ -264,7 +282,7 @@ function MovementsPage({ movements, loading, stockTrackingAvailable, onRefresh }
             {movements.map(movement => {
               const open = openId === movement.id;
               const isPurchase = movement.kind === 'purchase';
-              const units = isPurchase ? movement.items.reduce((sum, item) => sum + (Number(item.qty) || 0), 0) : movement.quantityAdded;
+              const units = isPurchase ? movement.units : movement.quantityAdded;
               return (
                 <li key={movement.id} className={open ? 'is-open' : ''}>
                   <button type="button" className="mg-move" onClick={() => setOpenId(open ? '' : movement.id)} aria-expanded={open}>
@@ -276,7 +294,7 @@ function MovementsPage({ movements, loading, stockTrackingAvailable, onRefresh }
                   {open && (
                     <div className="mg-move-detail">
                       {isPurchase
-                        ? movement.items.map((item, index) => <div key={`${item.barcode}-${index}`}><span>{item.qty} × {item.name}</span><strong>{money(Number(item.price) * Number(item.qty))}</strong></div>)
+                        ? <MoveSaleItems id={movement.id} request={request} />
                         : <div><span>{movement.name} · código {movement.barcode}</span><strong>+{number(units)} u.</strong></div>}
                     </div>
                   )}
@@ -285,6 +303,7 @@ function MovementsPage({ movements, loading, stockTrackingAvailable, onRefresh }
             })}
           </ul>
         ) : <div className="mg-empty"><ArrowDownUp size={22} /><p>Todavía no hay movimientos. Las ventas del mostrador y los ingresos de stock aparecen acá.</p></div>}
+        {hasMore && movements.length > 0 && <button type="button" className="mg-btn ghost wide" onClick={onLoadMore} disabled={loading}>{loading && <Loader2 size={16} className="mg-spin" />} Cargar más</button>}
       </section>
     </div>
   );
@@ -416,6 +435,11 @@ export default function ManagementApp({ theme = 'dark', onThemeChange = () => {}
   const [catalog, setCatalog] = useState([]);
   const [movements, setMovements] = useState([]);
   const [loadingMovements, setLoadingMovements] = useState(false);
+  const [movementsNext, setMovementsNext] = useState(null);
+  const [closedNext, setClosedNext] = useState(null);
+  const [loadingClosed, setLoadingClosed] = useState(false);
+  const olderClosedRef = useRef([]);
+  const webVersionRef = useRef('');
   const [stockTrackingAvailable, setStockTrackingAvailable] = useState(null);
   const [section, setSectionState] = useState(sectionFromHash);
   const [productFilter, setProductFilter] = useState('all');
@@ -494,13 +518,15 @@ export default function ManagementApp({ theme = 'dark', onThemeChange = () => {}
     return () => { active = false; };
   }, [applyState, mobile, request]);
 
-  const loadMovements = useCallback(async () => {
+  // Movements: one page of 25 (sales as summaries, stock arrivals); "Cargar más" asks for the next one.
+  const loadMovements = useCallback(async (cursor = null) => {
     setLoadingMovements(true);
     try {
-      const activity = await request('/api/shop/movements');
-      setMovements(activity.movements || []);
+      const activity = await request(`/api/shop/movements${cursor ? `?before=${encodeURIComponent(cursor.before)}` : ''}`);
+      setMovements(previous => (cursor ? [...previous, ...(activity.movements || []).filter(item => !previous.some(old => old.id === item.id))] : activity.movements || []));
+      setMovementsNext(activity.next || null);
       setStockTrackingAvailable(activity.stockTrackingAvailable);
-      movementsAtRef.current = Date.now();
+      if (!cursor) movementsAtRef.current = Date.now();
     } catch { }
     finally { setLoadingMovements(false); }
   }, [request]);
@@ -547,7 +573,13 @@ export default function ManagementApp({ theme = 'dark', onThemeChange = () => {}
     setWebLoading(true);
     try {
       const data = await request('/api/shop/web-orders');
-      setWebData(data);
+      webVersionRef.current = data.version || '';
+      // Keep the older closed orders already loaded with "Cargar más" below the fresh first page.
+      const freshIds = new Set((data.orders || []).map(order => order.id));
+      const older = olderClosedRef.current.filter(order => !freshIds.has(order.id));
+      olderClosedRef.current = older;
+      if (!older.length) setClosedNext(data.nextClosed || null);
+      setWebData({ ...data, orders: [...(data.orders || []), ...older] });
       setWebError('');
       setWebLoaded(Date.now());
       const pending = (data.orders || []).filter(needsAttention).map(order => order.id);
@@ -574,16 +606,44 @@ export default function ManagementApp({ theme = 'dark', onThemeChange = () => {}
     } finally { setWebLoading(false); }
   }, [request, showToast]);
 
+  const loadOlderClosed = useCallback(async () => {
+    if (!closedNext) return;
+    setLoadingClosed(true);
+    try {
+      const query = new URLSearchParams({ closedBefore: closedNext.before, closedBeforeId: closedNext.beforeId });
+      const data = await request(`/api/shop/web-orders?${query}`);
+      setWebData(previous => {
+        if (!previous) return previous;
+        const known = new Set(previous.orders.map(order => order.id));
+        const added = (data.orders || []).filter(order => !known.has(order.id));
+        olderClosedRef.current = [...olderClosedRef.current, ...added];
+        return { ...previous, orders: [...previous.orders, ...added] };
+      });
+      setClosedNext(data.nextClosed || null);
+    } catch (error) {
+      if (error.status !== 401) showToast(error.message || 'No se pudieron cargar más pedidos.', 'danger', 5000);
+    } finally { setLoadingClosed(false); }
+  }, [closedNext, request, showToast]);
+
   useEffect(() => {
     if (status !== 'ready') return undefined;
     void loadWebOrders();
     let last = Date.now();
-    const timer = window.setInterval(() => {
-      const wait = document.visibilityState === 'visible' ? ORDERS_VISIBLE_MS : ORDERS_HIDDEN_MS;
-      if (Date.now() - last >= wait - 1000) { last = Date.now(); void loadWebOrders(); }
-    }, ORDERS_VISIBLE_MS);
-    return () => window.clearInterval(timer);
-  }, [loadWebOrders, status]);
+    const tick = async () => {
+      const visible = document.visibilityState === 'visible';
+      if (Date.now() - last < (visible ? ORDERS_VISIBLE_MS : ORDERS_HIDDEN_MS) - 1000) return;
+      last = Date.now();
+      if (visible) { void loadWebOrders(); return; }
+      try {
+        const { version } = await request('/api/shop/web-orders?version=1');
+        if (version !== webVersionRef.current) void loadWebOrders();
+      } catch { }
+    };
+    const timer = window.setInterval(() => void tick(), 30_000);
+    const onVisible = () => { if (document.visibilityState === 'visible' && Date.now() - last > 15_000) { last = Date.now(); void loadWebOrders(); } };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => { window.clearInterval(timer); document.removeEventListener('visibilitychange', onVisible); };
+  }, [loadWebOrders, request, status]);
 
   useEffect(() => {
     const count = (webData?.orders || []).filter(order => order.order_status === 'pending_review').length;
@@ -695,11 +755,11 @@ export default function ManagementApp({ theme = 'dark', onThemeChange = () => {}
     <>
       <ManagementShell section={section} onSection={setSection} theme={theme} onThemeChange={onThemeChange} onSales={onSales} onLogout={logout} webOrders={{ data: webData }} lastSync={lastSync} syncing={syncing} onRefreshAll={refreshAll}>
         {section === 'home' && <Dashboard catalog={catalog} orders={orders} onSection={setSection} onOpenOrder={openOrder} onEdit={openEditor} />}
-        {section === 'orders' && <WebOrdersPage data={webData} loading={webLoading} error={webError} onRefresh={loadWebOrders} onAction={webOrderAction} working={webWorking} notificationsEnabled={notificationsEnabled} onEnableNotifications={enableNotifications} selectedId={selectedOrderId} onSelect={setSelectedOrderId} lastLoaded={webLoaded} />}
+        {section === 'orders' && <WebOrdersPage data={webData} loading={webLoading} error={webError} onRefresh={loadWebOrders} onAction={webOrderAction} working={webWorking} notificationsEnabled={notificationsEnabled} onEnableNotifications={enableNotifications} selectedId={selectedOrderId} onSelect={setSelectedOrderId} lastLoaded={webLoaded} hasMoreClosed={Boolean(closedNext)} loadingClosed={loadingClosed} onLoadMoreClosed={loadOlderClosed} />}
         {section === 'sales' && <SalesPage request={request} />}
         {section === 'products' && <ProductsPage catalog={catalog} onEdit={openEditor} onAdd={() => openEditor(null)} onDelete={deleteProduct} deletingBarcode={deletingBarcode} initialFilter={productFilter} />}
         {section === 'photos' && <PhotosPage catalog={catalog} onSaveImage={saveImage} savingBarcode={savingImage} />}
-        {section === 'movements' && <MovementsPage movements={movements} loading={loadingMovements} stockTrackingAvailable={stockTrackingAvailable} onRefresh={loadMovements} />}
+        {section === 'movements' && <MovementsPage movements={movements} loading={loadingMovements} stockTrackingAvailable={stockTrackingAvailable} onRefresh={() => loadMovements()} hasMore={Boolean(movementsNext)} onLoadMore={() => loadMovements(movementsNext)} request={request} />}
         {section === 'settings' && <SettingsPage onSales={onSales} onLogout={logout} theme={theme} onThemeChange={onThemeChange} notificationsEnabled={notificationsEnabled} onEnableNotifications={enableNotifications} lastSync={lastSync} onRefresh={() => syncInventory({ force: true })} syncing={syncing} />}
       </ManagementShell>
       {editorOpen && <ProductEditor key={editorProduct?.barcode || 'new-product'} product={editorProduct} busy={savingProduct} error={editorError} setError={setEditorError} onClose={closeEditor} onSave={saveProduct} />}

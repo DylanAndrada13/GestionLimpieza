@@ -11,7 +11,7 @@ export async function GET(request) {
     const id = params.get('id');
     const body = id
       ? { sale: await getShopSale(id) }
-      : await listShopSales({ range: params.get('range') || 'today', before: params.get('before') || '', beforeId: params.get('beforeId') || '' });
+      : await listShopSales({ range: params.get('range') || 'today', before: params.get('before') || '', beforeId: params.get('beforeId') || '', totals: params.get('totals') === '1' });
     return Response.json(body, { headers: { 'Cache-Control': 'no-store' } });
   } catch (error) {
     return Response.json({ error: error.message || 'No se pudieron cargar las ventas.' }, { status: error.status || 502, headers: { 'Cache-Control': 'no-store' } });

@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { AlertTriangle, Loader2, Receipt, RefreshCw, X } from 'lucide-react';
 import PrintTicket, { saleTicket } from './PrintTicket.jsx';
+import { cachedSale, loadSale } from './sales-api.js';
 
 // Ventas en el mostrador: sales registered in Modo venta (shop_purchases), newest first.
 // The list is one page of summaries filtered by date on the server; a sale's items are fetched only
@@ -20,20 +21,19 @@ const itemName = item => {
 
 const RANGES = [['today', 'Hoy'], ['7d', 'Últimos 7 días'], ['all', 'Todo']];
 const EMPTY = { today: 'Todavía no hay ventas registradas hoy.', '7d': 'No hay ventas en los últimos 7 días.', all: 'Todavía no hay ventas registradas.' };
-const saleCache = new Map();
 
 function SaleDetail({ id, request, onClose }) {
-  const [sale, setSale] = useState(() => saleCache.get(id) || null);
+  const [sale, setSale] = useState(() => cachedSale(id));
   const [error, setError] = useState('');
 
   useEffect(() => {
-    const cached = saleCache.get(id);
-    setSale(cached || null);
+    const cached = cachedSale(id);
+    setSale(cached);
     setError('');
     if (cached) return undefined;
     let alive = true;
-    request(`/api/shop/sales?id=${encodeURIComponent(id)}`)
-      .then(({ sale: loaded }) => { saleCache.set(id, loaded); if (alive) setSale(loaded); })
+    loadSale(request, id)
+      .then(loaded => { if (alive) setSale(loaded); })
       .catch(err => { if (alive) setError(err.message || 'No se pudo abrir la venta.'); });
     return () => { alive = false; };
   }, [id, request]);
