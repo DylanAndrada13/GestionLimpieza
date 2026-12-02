@@ -18,6 +18,7 @@ import {
   PackagePlus,
   Pencil,
   Plus,
+  Receipt,
   RefreshCw,
   Search,
   Settings,
@@ -30,6 +31,7 @@ import {
 import { productBarcodes } from './catalog';
 import ThemePicker from './ThemePicker';
 import PhotosPage from './PhotosPage';
+import SalesPage from './SalesPage.jsx';
 import WebOrdersPage, { ORDER_LABEL, needsAttention, statusKey, timeAgo } from './WebOrdersPage';
 import './management.css';
 
@@ -55,6 +57,7 @@ const NAV = [
   { group: 'Hoy', items: [
     { id: 'home', label: 'Resumen', icon: Home },
     { id: 'orders', label: 'Pedidos online', icon: ShoppingBag },
+    { id: 'sales', label: 'Ventas en el mostrador', icon: Receipt },
   ] },
   { group: 'Inventario', items: [
     { id: 'products', label: 'Productos', icon: Package },
@@ -65,8 +68,8 @@ const NAV = [
     { id: 'settings', label: 'Configuración', icon: Settings },
   ] },
 ];
-const SECTION_IDS = ['home', 'orders', 'products', 'photos', 'movements', 'settings'];
-const HASH = { home: '', orders: 'pedidos', products: 'productos', photos: 'fotos', movements: 'movimientos', settings: 'configuracion' };
+const SECTION_IDS = ['home', 'orders', 'sales', 'products', 'photos', 'movements', 'settings'];
+const HASH = { home: '', orders: 'pedidos', sales: 'ventas', products: 'productos', photos: 'fotos', movements: 'movimientos', settings: 'configuracion' };
 const sectionFromHash = () => {
   const hash = window.location.hash.replace('#', '');
   return SECTION_IDS.find(id => HASH[id] === hash && hash) || 'home';
@@ -693,6 +696,7 @@ export default function ManagementApp({ theme = 'dark', onThemeChange = () => {}
       <ManagementShell section={section} onSection={setSection} theme={theme} onThemeChange={onThemeChange} onSales={onSales} onLogout={logout} webOrders={{ data: webData }} lastSync={lastSync} syncing={syncing} onRefreshAll={refreshAll}>
         {section === 'home' && <Dashboard catalog={catalog} orders={orders} onSection={setSection} onOpenOrder={openOrder} onEdit={openEditor} />}
         {section === 'orders' && <WebOrdersPage data={webData} loading={webLoading} error={webError} onRefresh={loadWebOrders} onAction={webOrderAction} working={webWorking} notificationsEnabled={notificationsEnabled} onEnableNotifications={enableNotifications} selectedId={selectedOrderId} onSelect={setSelectedOrderId} lastLoaded={webLoaded} />}
+        {section === 'sales' && <SalesPage request={request} />}
         {section === 'products' && <ProductsPage catalog={catalog} onEdit={openEditor} onAdd={() => openEditor(null)} onDelete={deleteProduct} deletingBarcode={deletingBarcode} initialFilter={productFilter} />}
         {section === 'photos' && <PhotosPage catalog={catalog} onSaveImage={saveImage} savingBarcode={savingImage} />}
         {section === 'movements' && <MovementsPage movements={movements} loading={loadingMovements} stockTrackingAvailable={stockTrackingAvailable} onRefresh={loadMovements} />}

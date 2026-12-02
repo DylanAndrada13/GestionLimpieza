@@ -12,6 +12,7 @@ import { GET as listShopHistory, POST as recordShopHistory, DELETE as clearShopH
 import { POST as saveShopCart } from './routes/shop/cart.js';
 import { GET as listWebOrders, POST as updateWebOrder } from './routes/shop/web-orders.js';
 import { GET as listMpPayments } from './routes/shop/mp-payments.js';
+import { GET as listShopSales } from './routes/shop/sales.js';
 
 const app = express();
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -38,6 +39,7 @@ const shopHandlers = {
   'GET /api/shop/web-orders': listWebOrders,
   'POST /api/shop/web-orders': updateWebOrder,
   'GET /api/shop/mp-payments': listMpPayments,
+  'GET /api/shop/sales': listShopSales,
 };
 
 app.all('/api/shop/:resource', async (req, res, next) => {

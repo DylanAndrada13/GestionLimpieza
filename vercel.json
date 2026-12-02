@@ -56,6 +56,10 @@
       "destination": "/api/handler?route=shop/mp-payments"
     },
     {
+      "source": "/api/shop/sales",
+      "destination": "/api/handler?route=shop/sales"
+    },
+    {
       "source": "/api/upcitemdb/lookup",
       "destination": "/api/handler?route=upcitemdb/lookup"
     },

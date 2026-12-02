@@ -13,6 +13,7 @@ import * as shopSession from '../routes/shop/session.js';
 import * as shopState from '../routes/shop/state.js';
 import * as shopWebOrders from '../routes/shop/web-orders.js';
 import * as shopMpPayments from '../routes/shop/mp-payments.js';
+import * as shopSales from '../routes/shop/sales.js';
 import * as upcitemdbLookup from '../routes/upcitemdb/lookup.js';
 
 const ROUTES = {
@@ -29,6 +30,7 @@ const ROUTES = {
   'shop/state': shopState,
   'shop/web-orders': shopWebOrders,
   'shop/mp-payments': shopMpPayments,
+  'shop/sales': shopSales,
   'upcitemdb/lookup': upcitemdbLookup,
 };
 
