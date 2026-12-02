@@ -110,7 +110,7 @@ export function saleTicket(purchase, { place = '' } = {}) {
     const qty = Number(item.qty) || 0;
     const unit = Number(item.price) || 0;
     const size = String(item.quantity || '').trim();
-    const name = String(item.name || 'Producto');
+    const name = `${String(item.name || 'Producto')}${item.offer ? ' (OFERTA)' : ''}`;
     return { name: size && !name.toLowerCase().includes(size.toLowerCase()) ? `${name} ${size}` : name, qty, unit, line: unit * qty };
   });
   const number = purchase.id ? String(purchase.id).replace(/-/g, '').slice(0, 8).toUpperCase() : '';

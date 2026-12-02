@@ -53,7 +53,7 @@ const dateTime = value => {
   return Number.isNaN(date.getTime()) ? '' : new Intl.DateTimeFormat('es-AR', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }).format(date);
 };
 const number = value => new Intl.NumberFormat('es-AR').format(Number(value) || 0);
-const emptyProduct = () => ({ barcode: '', name: '', brand: '', category: '', quantity: '', price: '', stock: '0', image: '' });
+const emptyProduct = () => ({ barcode: '', name: '', brand: '', category: '', quantity: '', price: '', offerPrice: '', stock: '0', image: '' });
 const isToday = value => new Date(value).toDateString() === new Date().toDateString();
 
 const NAV = [
@@ -233,7 +233,7 @@ function ProductsPage({ catalog, onEdit, onAdd, onDelete, deletingBarcode, initi
                   <tr key={item.barcode}>
                     <td><span className="mg-table-product"><span className="mg-thumb">{item.image ? <img src={item.image} alt="" loading="lazy" /> : <Package size={17} />}</span><span><strong>{item.name}</strong><small>{[item.brand, item.quantity, item.category].filter(Boolean).join(' · ') || 'Sin detalle'}</small></span></span></td>
                     <td className="mg-code">{item.barcode}</td>
-                    <td className="mg-num mg-price">{money(item.price)}</td>
+                    <td className="mg-num mg-price">{Number(item.offerPrice) > 0 && Number(item.offerPrice) < Number(item.price) ? <span className="mg-offer"><del>{money(item.price)}</del><strong>{money(item.offerPrice)}</strong><small>Oferta</small></span> : money(item.price)}</td>
                     <td className="mg-num"><span className={`mg-stock ${stock === 0 ? 'is-empty' : stock <= LOW_STOCK ? 'is-low' : 'is-ok'}`}>{stock === 0 ? 'Sin stock' : `${number(stock)} u.`}</span></td>
                     <td><div className="mg-row-actions"><button type="button" className="mg-icon-btn" onClick={() => onEdit(item)} aria-label={`Editar ${item.name}`}><Pencil size={16} /></button><button type="button" className="mg-icon-btn danger" onClick={() => onDelete(item)} disabled={Boolean(deletingBarcode)} aria-label={`Eliminar ${item.name}`}>{deletingBarcode === item.barcode ? <Loader2 size={16} className="mg-spin" /> : <Trash2 size={16} />}</button></div></td>
                   </tr>
@@ -347,7 +347,7 @@ function SettingsPage({ onSales, onLogout, theme, onThemeChange, notificationsEn
 
 function ProductEditor({ product, busy, error, onClose, onSave, setError }) {
   const [form, setForm] = useState(() => product ? {
-    barcode: product.barcode || '', name: product.name || '', brand: product.brand || '', category: product.category || '', quantity: product.quantity || '', price: String(product.price ?? 0), stock: String(product.stock ?? 0), image: product.image || '',
+    barcode: product.barcode || '', name: product.name || '', brand: product.brand || '', category: product.category || '', quantity: product.quantity || '', price: String(product.price ?? 0), offerPrice: Number(product.offerPrice) > 0 ? String(product.offerPrice) : '', stock: String(product.stock ?? 0), image: product.image || '',
   } : emptyProduct());
   const set = (field, value) => setForm(current => ({ ...current, [field]: value }));
   useEffect(() => {
@@ -355,7 +355,13 @@ function ProductEditor({ product, busy, error, onClose, onSave, setError }) {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
-  const submit = event => { event.preventDefault(); setError(''); onSave(form); };
+  const submit = event => {
+    event.preventDefault();
+    const offer = form.offerPrice === '' ? null : Number(form.offerPrice);
+    if (offer !== null && !(offer > 0 && offer < Number(form.price))) { setError('El precio de oferta tiene que ser mayor a 0 y menor al precio base. Dejalo vacío si no hay oferta.'); return; }
+    setError('');
+    onSave(form);
+  };
 
   return (
     <div className="mg-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) onClose(); }}>
@@ -369,6 +375,7 @@ function ProductEditor({ product, busy, error, onClose, onSave, setError }) {
             <label className="mg-field"><span>Categoría</span><input value={form.category} onChange={event => set('category', event.target.value)} maxLength="100" /></label>
             <label className="mg-field"><span>Contenido</span><input value={form.quantity} onChange={event => set('quantity', event.target.value)} maxLength="80" placeholder="Ej. 500 ml" /></label>
             <label className="mg-field"><span>Precio</span><input type="number" min="0" step="0.01" value={form.price} onChange={event => set('price', event.target.value)} required /></label>
+            <label className="mg-field"><span>Precio de oferta (opcional)</span><input type="number" min="0" step="0.01" value={form.offerPrice} onChange={event => set('offerPrice', event.target.value)} placeholder="Sin oferta" /></label>
             <label className="mg-field"><span>Stock</span><input type="number" min="0" step="1" value={form.stock} onChange={event => set('stock', event.target.value)} required /></label>
             <label className="mg-field full"><span>Imagen (opcional)</span><input type="url" value={form.image} onChange={event => set('image', event.target.value)} placeholder="https://…" /></label>
           </div>
@@ -710,10 +717,11 @@ export default function ManagementApp({ theme = 'dark', onThemeChange = () => {}
     setSavingProduct(true);
     setEditorError('');
     try {
-      const { product } = await request('/api/shop/products', { method: 'POST', body: JSON.stringify({ ...form, price: Number(form.price), stock: Number(form.stock), barcodes: editorProduct?.barcodes || [form.barcode] }) });
+      const offerPrice = form.offerPrice === '' || form.offerPrice === undefined ? null : Number(form.offerPrice);
+      const { product, offersNotice } = await request('/api/shop/products', { method: 'POST', body: JSON.stringify({ ...form, price: Number(form.price), offerPrice, stock: Number(form.stock), barcodes: editorProduct?.barcodes || [form.barcode] }) });
       setCatalog(previous => [...previous.filter(item => item.barcode !== product.barcode), product].sort((a, b) => String(a.name).localeCompare(String(b.name), 'es')));
       setEditorOpen(false);
-      showToast('Producto guardado.');
+      showToast(offersNotice?.sent > 0 ? `Producto guardado. Avisamos de las ofertas a ${offersNotice.sent} cliente${offersNotice.sent === 1 ? '' : 's'}.` : 'Producto guardado.');
     } catch (error) { setEditorError(error.message || 'No se pudo guardar el producto.'); }
     finally { setSavingProduct(false); }
   };

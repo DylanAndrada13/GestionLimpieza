@@ -1992,3 +1992,11 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 .sale-ticket-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 12px; font-size: 16px; }
 .sale-ticket-close { display: grid; place-items: center; width: 34px; height: 34px; border: 1px solid var(--line); border-radius: 8px; background: transparent; color: var(--text); cursor: pointer; }
 .sale-ticket-wait { margin: 12px 0; color: var(--muted); font-size: 13px; }
+
+/* Ofertas */
+.field-hint { color: #8c8574; font-size: 11.5px; line-height: 1.4; padding-left: 2px; }
+.offer-note { color: #d3ad53; font-weight: 600; }
+.offer-price { display: inline-flex; align-items: baseline; flex-wrap: wrap; gap: 4px 6px; }
+.offer-price del { color: #8c8574; font-weight: 500; font-size: .85em; }
+.offer-price strong { color: #d3ad53; }
+.offer-tag { display: inline-block; border-radius: 999px; padding: 1px 8px; color: #1a150c; background: linear-gradient(125deg, #f0ce78, #c79d45); font-size: 10.5px; font-style: normal; font-weight: 700; letter-spacing: .03em; text-transform: uppercase; }

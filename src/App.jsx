@@ -52,6 +52,12 @@ import './style.css';
 const DATE_FORMAT = new Intl.DateTimeFormat('es-AR', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
 const money = (value) => `$${new Intl.NumberFormat('es-AR', { maximumFractionDigits: 0 }).format(Math.round(Number(value) || 0))}`;
 const priceLabel = (value) => (Number(value) > 0 ? money(value) : '$ —');
+// Offer: valid only when it is above 0 and below the base price. The counter sale charges it.
+const onOffer = (product) => Number(product?.offerPrice) > 0 && Number(product.offerPrice) < Number(product.price);
+const salePrice = (product) => (onOffer(product) ? Number(product.offerPrice) : Number(product?.price) || 0);
+const OfferPrice = ({ product }) => (onOffer(product)
+  ? <span className="offer-price"><del>{money(product.price)}</del> <strong>{money(product.offerPrice)}</strong> <em className="offer-tag">En oferta</em></span>
+  : priceLabel(product?.price));
 const dateLabel = (value) => {
   const date = new Date(value);
   return Number.isNaN(date.getTime()) ? '' : DATE_FORMAT.format(date).replace(',', ' ·');
@@ -523,7 +529,7 @@ function FoundProduct({ product, busy, cart, cartTotal, onAdd, onScanAgain, onRe
   const canAdd = inInventory && available > 0;
   const [qty, setQty] = useState(1);
   const limit = Math.max(1, available);
-  const unitPrice = Number(product.price) || 0;
+  const unitPrice = inInventory ? salePrice(product) : Number(product.price) || 0;
   const subtotal = unitPrice * qty;
   const addLabel = !inInventory
     ? 'Primero cargalo en el inventario'
@@ -568,7 +574,8 @@ function FoundProduct({ product, busy, cart, cartTotal, onAdd, onScanAgain, onRe
         <span className="price-icon"><Tag size={25} strokeWidth={1.7} /></span>
         <span className="price-copy">
           <span>{inInventory ? 'Precio' : 'Precio de referencia'}</span>
-          <strong>{priceLabel(product.price)}</strong>
+          <strong>{inInventory ? <OfferPrice product={product} /> : priceLabel(product.price)}</strong>
+          {inInventory && onOffer(product) && <small className="offer-note">Este producto está en oferta: se cobra {money(product.offerPrice)} en vez de {money(product.price)}.</small>}
           {!inInventory && <small>Es orientativo. Cargá tu precio en el inventario.</small>}
           {inInventory && !(Number(product.price) > 0) && <small>Cargá el precio desde el inventario</small>}
         </span>
@@ -701,7 +708,7 @@ function CartScreen({ cart, unregistered = [], total, onBack, onScan, onScanCode
                 <div className="cart-copy">
                   <strong>{item.name || 'Producto'}</strong>
                   <span>{[item.brand, item.quantity].filter(Boolean).join(' · ') || 'Sin detalle'}</span>
-                  <b>{priceLabel(item.price)}</b>
+                  <b>{item.onSale && Number(item.regularPrice) > Number(item.price) ? <span className="offer-price"><del>{money(item.regularPrice)}</del> <strong>{money(item.price)}</strong> <em className="offer-tag">En oferta</em></span> : priceLabel(item.price)}</b>
                 </div>
                 <div className="qty-control" aria-label={`Cantidad de ${item.name}`}>
                   <button type="button" onClick={() => onChangeQty(item.barcode, -1)} aria-label="Restar uno"><Minus size={14} /></button>
@@ -885,7 +892,7 @@ function ProductsScreen({ catalog, onBack, onAdd, onOpen, onEdit }) {
                 <span className="inventory-copy">
                   <strong>{item.name}</strong>
                   <span>{[item.brand, item.category].filter(Boolean).join(' · ') || item.barcode}</span>
-                  <small>{priceLabel(item.price)}</small>
+                  <small><OfferPrice product={item} /></small>
                 </span>
                 <span className={`stock-badge ${Number(item.stock) === 0 ? 'empty' : Number(item.stock) <= 3 ? 'low' : ''}`}>
                   {Number(item.stock) || 0} u.
@@ -1012,7 +1019,7 @@ function SearchScreen({ catalog, onBack, onLookup, onOpenLocal, onScan }) {
                   <strong>{item.name}</strong>
                   <span>{[item.brand, item.category].filter(Boolean).join(' · ') || item.barcode}</span>
                 </span>
-                <span className="search-result-price">{priceLabel(item.price)}</span>
+                <span className="search-result-price"><OfferPrice product={item} /></span>
               </button>
             ))}
           </div>
@@ -1134,6 +1141,7 @@ function InventoryForm({ initial, isEdit, onCancel, onSave }) {
     category: initial.category || '',
     quantity: initial.quantity || '',
     price: Number(initial.price) > 0 ? String(initial.price) : '',
+    offerPrice: Number(initial.offerPrice) > 0 ? String(initial.offerPrice) : '',
     stock: initial.stock !== undefined ? String(initial.stock) : '0',
     image: initial.image || '',
   });
@@ -1150,6 +1158,8 @@ function InventoryForm({ initial, isEdit, onCancel, onSave }) {
     const price = Math.max(0, Math.round(parseNumber(form.price) * 100) / 100);
     const stock = Math.max(0, Math.round(parseNumber(form.stock)));
     if (!Number.isFinite(price)) { setError('El precio no es válido.'); return; }
+    const offerPrice = tidy(form.offerPrice) ? Math.round(parseNumber(form.offerPrice) * 100) / 100 : null;
+    if (offerPrice !== null && !(offerPrice > 0 && offerPrice < price)) { setError('La oferta tiene que ser menor al precio base. Dejala vacía si no hay oferta.'); return; }
     setError('');
     setSaving(true);
     Promise.resolve(onSave({
@@ -1160,6 +1170,7 @@ function InventoryForm({ initial, isEdit, onCancel, onSave }) {
       category: tidy(form.category),
       quantity: tidy(form.quantity),
       price,
+      offerPrice,
       stock,
       image: tidy(form.image),
       source: 'Mi inventario',
@@ -1222,6 +1233,11 @@ function InventoryForm({ initial, isEdit, onCancel, onSave }) {
             <div className="input-shell"><Box size={16} /><input value={form.stock} onChange={event => update('stock', event.target.value)} inputMode="numeric" placeholder="0" /></div>
           </label>
         </div>
+        <label className="field">
+          <span>Precio de oferta (opcional)</span>
+          <div className="input-shell"><b>$</b><input value={form.offerPrice} onChange={event => update('offerPrice', event.target.value)} inputMode="decimal" placeholder="Sin oferta" /></div>
+          <small className="field-hint">Si lo completás, la tienda online lo muestra en dorado con el precio base tachado. Borralo para terminar la oferta.</small>
+        </label>
         <label className="field">
           <span>Imagen (opcional)</span>
           <input value={form.image} onChange={event => update('image', event.target.value)} placeholder="https://…" inputMode="url" />
@@ -1738,7 +1754,8 @@ export default function App({ theme = 'dark', onThemeChange = () => {}, onExit =
   const saveInventory = useCallback(async (entry) => {
     const origin = inventoryDraft?.origin || 'products';
     try {
-      const { product: saved } = await requestShop('/api/shop/products', { method: 'POST', body: JSON.stringify(entry) });
+      const { product: saved, offersNotice } = await requestShop('/api/shop/products', { method: 'POST', body: JSON.stringify(entry) });
+      const offersNote = offersNotice?.sent > 0 ? ` Avisamos de las ofertas a ${offersNotice.sent} cliente${offersNotice.sent === 1 ? '' : 's'}.` : '';
       setCatalog(prev => [saved, ...prev.filter(item => !overlaps(item, saved))]);
       setMatches(prev => [saved, ...prev.filter(item => !overlaps(item, saved))]);
       setActiveBarcode(saved.barcode);
@@ -1750,12 +1767,12 @@ export default function App({ theme = 'dark', onThemeChange = () => {}, onExit =
           updateUnregistered(prev => prev.filter(row => !pending.includes(row)));
           addToCartRef.current?.(saved, pending.reduce((sum, row) => sum + row.qty, 0), { local: saved });
         } else {
-          showToast('Producto guardado.');
+          showToast(`Producto guardado.${offersNote}`);
         }
         return;
       }
       setScreen(origin === 'product' ? 'product' : 'products');
-      showToast(origin === 'product' ? 'Producto guardado. Ya podés agregarlo a la compra.' : 'Producto guardado.');
+      showToast(origin === 'product' ? `Producto guardado. Ya podés agregarlo a la compra.${offersNote}` : `Producto guardado.${offersNote}`);
     } catch (error) {
       showToast(error.message || 'No se pudo guardar el producto. Probá de nuevo.', 'error');
       throw error;
@@ -1789,19 +1806,20 @@ export default function App({ theme = 'dark', onThemeChange = () => {}, onExit =
       brand: local.brand || '',
       quantity: local.quantity || '',
       image: local.image || '',
-      price: Number(local.price) || 0,
+      price: salePrice(local),
+      ...(onOffer(local) ? { regularPrice: Number(local.price), onSale: true } : {}),
       stock,
       qty: amount,
     };
     void commitCart(prev => {
       const found = prev.find(row => overlaps(row, local));
-      if (found) return prev.map(row => overlaps(row, local) ? { ...row, name: local.name, price: Number(local.price) || 0, stock, qty: Math.min(stock, found.qty + amount) } : row);
+      if (found) return prev.map(row => overlaps(row, local) ? { ...row, name: local.name, price: salePrice(local), regularPrice: onOffer(local) ? Number(local.price) : undefined, onSale: onOffer(local), stock, qty: Math.min(stock, found.qty + amount) } : row);
       return [...prev, row];
     }).then(() => {
       showToast({
         type: 'cart',
-        title: 'Agregado a la compra',
-        message: `${amount} × ${local.name}${Number(local.price) > 0 ? ` · ${money(Number(local.price) * amount)}` : ''}`,
+        title: onOffer(local) ? 'Agregado a la compra · EN OFERTA' : 'Agregado a la compra',
+        message: `${amount} × ${local.name}${salePrice(local) > 0 ? ` · ${money(salePrice(local) * amount)}` : ''}${onOffer(local) ? ` (antes ${money(Number(local.price) * amount)})` : ''}`,
         action: 'Ver compra',
         actionScreen: 'cart',
       });
